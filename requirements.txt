@@ -1,0 +1,4 @@
+PySide6>=6.6.0
+holidays>=0.40
+icalendar>=7.0.0
+requests>=2.31.0
