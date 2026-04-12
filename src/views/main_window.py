@@ -1,6 +1,9 @@
 """메인 윈도우 — 달력 + 사이드바"""
+import logging
 from datetime import date, datetime
 from collections import defaultdict
+
+log = logging.getLogger(__name__)
 
 from PySide6.QtCore import Qt, QTimer, QThread, Signal, QObject
 from PySide6.QtGui import QFont, QAction
@@ -40,7 +43,7 @@ class SyncWorker(QThread):
     def run(self):
         lines = []
         # 1) CalDAV 동기화 (표시 월 ±1개월)
-        self.progress.emit(f"⛳ CalDAV 동기화 중...")
+        self.progress.emit("⛳ CalDAV 동기화 중...")
         try:
             caldav_results = self._ctrl.sync_all_caldav(
                 center_year=self._year, center_month=self._month)
@@ -50,7 +53,7 @@ class SyncWorker(QThread):
             lines.append(f"❌ CalDAV: {e}")
 
         # 2) 구독 동기화
-        self.progress.emit(f"⛳ 구독 동기화 중...")
+        self.progress.emit("⛳ 구독 동기화 중...")
         try:
             sub_results = self._ctrl.sync_all_subscriptions()
             for name, count, err in sub_results:
@@ -484,7 +487,7 @@ class MainWindow(QMainWindow):
     #  일정 CRUD
     # ══════════════════════════════════════════════════
     def _add_event(self):
-        accounts = self._ctrl.db.get_all_caldav_accounts()
+        accounts = self._ctrl.get_caldav_accounts()
         dlg = EventDialog(self, default_date=self._selected,
                           caldav_accounts=accounts)
         if dlg.exec():
@@ -647,10 +650,10 @@ class MainWindow(QMainWindow):
 
     def _initial_sync(self):
         """초기 동기화 (앱 시작 3초 후) — DB가 비어있을 때만."""
-        accs = self._ctrl.db.get_all_caldav_accounts()
+        accs = self._ctrl.get_caldav_accounts()
         if accs:
             has_data = any(
-                self._ctrl.db.get_events_by_caldav_account(a.id)
+                self._ctrl.has_caldav_events(a.id)
                 for a in accs if a.enabled
             )
             if not has_data:
@@ -685,7 +688,7 @@ class MainWindow(QMainWindow):
                 self._set_status("✅ 구독 동기화 완료")
                 self._refresh_all()
         except Exception:
-            pass
+            log.exception("백그라운드 구독 동기화 중 오류 발생")
 
     # ── 종료 ────────────────────────────────────────────
     def closeEvent(self, ev):
@@ -693,5 +696,5 @@ class MainWindow(QMainWindow):
             self._sync_timer.stop()
             self._ctrl.close()
         except Exception:
-            pass
+            log.exception("종료 중 오류 발생")
         super().closeEvent(ev)

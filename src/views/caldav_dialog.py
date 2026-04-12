@@ -24,7 +24,6 @@ class CalDAVDialog(QDialog):
                  center_year: int = None):
         super().__init__(parent)
         self._ctrl = ctrl
-        self._db = ctrl.db
         self._center_year = center_year
         self.setWindowTitle("CalDAV 계정 관리")
         self.setMinimumSize(550, 550)
@@ -173,8 +172,6 @@ class CalDAVDialog(QDialog):
         self._url_edit.setVisible(not is_google)
         self._user_edit.setVisible(not is_google)
         self._pass_edit.setVisible(not is_google)
-        # 부모 QFormLayout 레이블도 숨기기
-        form = self._url_edit.parent().layout() if self._url_edit.parent() else None
 
         if is_google:
             self._hint_label.setText(
@@ -204,7 +201,7 @@ class CalDAVDialog(QDialog):
             if item.widget():
                 item.widget().deleteLater()
 
-        accounts = self._db.get_all_caldav_accounts()
+        accounts = self._ctrl.get_caldav_accounts()
         if not accounts:
             empty = QLabel("등록된 CalDAV 계정이 없습니다.")
             empty.setStyleSheet(f"color:{COLORS['text_muted']}; padding:16px;")
@@ -318,14 +315,14 @@ class CalDAVDialog(QDialog):
         """선택된 색상을 계정에 적용하고 DB 업데이트."""
         popup.close()
         acc.color = color
-        self._db.update_caldav_account(acc)
-        self._db.update_events_color_by_caldav_account(acc.id, color)
+        self._ctrl.update_caldav_account(acc)
+        self._ctrl.update_caldav_event_colors(acc.id, color)
         self._refresh_list()
 
     def _toggle_visibility(self, acc: CalDAVAccount):
         """계정 표시/숨김 전환."""
         acc.enabled = not acc.enabled
-        self._db.update_caldav_account(acc)
+        self._ctrl.update_caldav_account(acc)
         self._refresh_list()
 
     def _build_account(self) -> CalDAVAccount:
@@ -400,7 +397,7 @@ class CalDAVDialog(QDialog):
             if calendars:
                 acc.default_calendar = calendars[0][1]
 
-            self._db.add_caldav_account(acc)
+            self._ctrl.add_caldav_account(acc)
             self._name_edit.clear()
             self._user_edit.clear()
             self._pass_edit.clear()
@@ -414,7 +411,7 @@ class CalDAVDialog(QDialog):
                 f"캘린더 {len(calendars)}개 발견.\n\n"
                 f"동기화를 실행합니다..."
             )
-            accounts = self._db.get_all_caldav_accounts()
+            accounts = self._ctrl.get_caldav_accounts()
             new_acc = [a for a in accounts if a.username == acc.username]
             if new_acc:
                 self._sync_account(new_acc[-1])
@@ -448,7 +445,7 @@ class CalDAVDialog(QDialog):
                 password="oauth-token",
                 color=EVENT_COLORS[self._selected_color_idx],
             )
-            self._db.add_caldav_account(acc)
+            self._ctrl.add_caldav_account(acc)
             self._name_edit.clear()
             self._selected_color_idx = (self._selected_color_idx + 1) % len(EVENT_COLORS)
             self._apply_color_styles()
@@ -460,7 +457,7 @@ class CalDAVDialog(QDialog):
                 f"캘린더 {len(calendars)}개 발견.\n\n"
                 f"동기화를 실행합니다..."
             )
-            accounts = self._db.get_all_caldav_accounts()
+            accounts = self._ctrl.get_caldav_accounts()
             new_acc = [a for a in accounts if a.name == name]
             if new_acc:
                 self._sync_account(new_acc[-1])
@@ -475,8 +472,7 @@ class CalDAVDialog(QDialog):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if r == QMessageBox.StandardButton.Yes:
-            self._db.delete_events_by_caldav_account(acc.id)
-            self._db.delete_caldav_account(acc.id)
+            self._ctrl.delete_caldav_account(acc.id)
             self._refresh_list()
 
     def _sync_account(self, acc: CalDAVAccount):

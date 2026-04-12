@@ -19,22 +19,27 @@ class CalendarController:
     def __init__(self):
         self.db = Database()
         self.holidays = KoreanHolidays()
+        self._hidden_sub_ids: set = set()
+        self._hidden_caldav_ids: set = set()
+        self._refresh_hidden_cache()
+
+    # ── 비활성 캐시 ─────────────────────────────────────
+    def _refresh_hidden_cache(self):
+        """비활성 구독/CalDAV 계정 ID 캐시 갱신."""
+        self._hidden_sub_ids = {
+            s.id for s in self.db.get_all_subscriptions() if not s.enabled
+        }
+        self._hidden_caldav_ids = {
+            a.id for a in self.db.get_all_caldav_accounts() if not a.enabled
+        }
 
     # ── 일정 조회 ───────────────────────────────────────
     def _filter_hidden(self, events: List[Event]) -> List[Event]:
-        """비활성 구독/CalDAV 계정의 이벤트 필터링."""
-        # 비활성 구독 ID
-        hidden_sub_ids = {
-            s.id for s in self.db.get_all_subscriptions() if not s.enabled
-        }
-        # 비활성 CalDAV 계정 ID
-        hidden_caldav_ids = {
-            a.id for a in self.db.get_all_caldav_accounts() if not a.enabled
-        }
+        """비활성 구독/CalDAV 계정의 이벤트 필터링 (캐시 사용)."""
         return [
             e for e in events
-            if (e.subscription_id is None or e.subscription_id not in hidden_sub_ids)
-            and (e.caldav_account_id is None or e.caldav_account_id not in hidden_caldav_ids)
+            if (e.subscription_id is None or e.subscription_id not in self._hidden_sub_ids)
+            and (e.caldav_account_id is None or e.caldav_account_id not in self._hidden_caldav_ids)
         ]
 
     def get_month_events(self, year: int, month: int) -> List[Event]:
@@ -119,13 +124,16 @@ class CalendarController:
 
     def add_subscription(self, sub: Subscription) -> int:
         sub_id = self.db.add_subscription(sub)
+        self._refresh_hidden_cache()
         return sub_id
 
     def delete_subscription(self, sub_id: int):
         self.db.delete_subscription(sub_id)
+        self._refresh_hidden_cache()
 
     def update_subscription(self, sub: Subscription):
         self.db.update_subscription(sub)
+        self._refresh_hidden_cache()
 
     def update_subscription_event_colors(self, sub_id: int, color: str):
         """구독에 속한 모든 이벤트의 색상을 일괄 변경."""
@@ -302,6 +310,30 @@ class CalendarController:
                 log.warning("CalDAV 이벤트를 찾을 수 없음: uid=%s", event.caldav_uid)
         except Exception as e:
             log.warning("서버 삭제 실패: %s", e)
+
+    # ── CalDAV 계정 관리 ─────────────────────────────────
+    def get_caldav_accounts(self) -> list[CalDAVAccount]:
+        return self.db.get_all_caldav_accounts()
+
+    def add_caldav_account(self, acc: CalDAVAccount) -> int:
+        acc_id = self.db.add_caldav_account(acc)
+        self._refresh_hidden_cache()
+        return acc_id
+
+    def update_caldav_account(self, acc: CalDAVAccount):
+        self.db.update_caldav_account(acc)
+        self._refresh_hidden_cache()
+
+    def update_caldav_event_colors(self, account_id: int, color: str):
+        self.db.update_events_color_by_caldav_account(account_id, color)
+
+    def delete_caldav_account(self, acc_id: int):
+        self.db.delete_events_by_caldav_account(acc_id)
+        self.db.delete_caldav_account(acc_id)
+        self._refresh_hidden_cache()
+
+    def has_caldav_events(self, account_id: int) -> bool:
+        return bool(self.db.get_events_by_caldav_account(account_id))
 
     def close(self):
         self.db.close()

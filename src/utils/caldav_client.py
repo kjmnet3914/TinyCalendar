@@ -177,7 +177,6 @@ class CalDAVClient:
 
         # 방법 3: 전체 검색으로 UID 매칭
         try:
-            from datetime import datetime as dt
             results = cal.events()
             for item in results:
                 raw = str(item.data) if item.data else ""

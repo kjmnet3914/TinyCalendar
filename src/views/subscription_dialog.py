@@ -231,18 +231,10 @@ class SubscriptionDialog(QDialog):
         popup.addAction(wa)
         popup.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
 
-    def _apply_sub_color(self, sub: Subscription, color: str, popup: QMenu):
-        """선택된 색상을 구독에 적용하고 DB 업데이트."""
-        popup.close()
-        sub.color = color
-        self._ctrl.update_subscription(sub)
-        self._ctrl.update_subscription_event_colors(sub.id, color)
-        self._refresh_list()
-
     def _toggle_visibility(self, sub: Subscription):
         """구독 표시/숨김 전환."""
         sub.enabled = not sub.enabled
-        self._ctrl.db.update_subscription(sub)
+        self._ctrl.update_subscription(sub)
         self._refresh_list()
 
     # ── 동작 ────────────────────────────────────────────
