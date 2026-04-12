@@ -1,17 +1,17 @@
 """CalDAV 클라이언트 — 서버 일정 읽기/쓰기/삭제"""
 import logging
 from datetime import date, datetime, timedelta, timezone
-
-KST = timezone(timedelta(hours=9))
 from typing import List, Optional, Tuple
-from dataclasses import dataclass
 
 import caldav
 from icalendar import Calendar as iCalendar, Event as iEvent, vText
 
 from src.models.event import Event
+from src.models.account import Account
 
 log = logging.getLogger(__name__)
+
+KST = timezone(timedelta(hours=9))
 
 # ── CalDAV 서버 프리셋 ──────────────────────────────────
 PRESETS = {
@@ -33,24 +33,10 @@ PRESETS = {
 }
 
 
-@dataclass
-class CalDAVAccount:
-    """CalDAV 계정 정보"""
-    id: Optional[int] = None
-    name: str = ""
-    server_type: str = "google"   # google, icloud, custom
-    url: str = ""
-    username: str = ""
-    password: str = ""            # 앱 비밀번호
-    default_calendar: str = ""    # 기본 캘린더 경로
-    color: str = "#5b9bd5"        # 이벤트 표시 색상
-    enabled: bool = True
-
-
 class CalDAVClient:
     """CalDAV 서버와 통신하는 클라이언트"""
 
-    def __init__(self, account: CalDAVAccount):
+    def __init__(self, account: Account):
         self._account = account
         self._client: Optional[caldav.DAVClient] = None
         self._principal = None
@@ -86,37 +72,16 @@ class CalDAVClient:
         calendars = self._principal.calendars()
         if not calendars:
             raise ValueError("사용 가능한 캘린더가 없습니다.")
-        # default_calendar 설정이 있으면 해당 캘린더 반환
         if self._account.default_calendar:
             for c in calendars:
                 if str(c.url) == self._account.default_calendar:
                     return c
-        # VEVENT를 지원하는 캘린더 우선 선택 (미리 알림/작업 제외)
         for c in calendars:
             name = str(c.name).lower()
             if "미리 알림" in name or "작업" in name or "reminder" in name or "task" in name:
                 continue
             return c
         return calendars[0]
-
-    def fetch_events(self, start: date, end: date,
-                     cal_url: str = None) -> List[Event]:
-        """지정 기간의 이벤트 가져오기."""
-        cal = self.get_calendar(cal_url)
-        results = cal.date_search(
-            start=datetime.combine(start, datetime.min.time()),
-            end=datetime.combine(end, datetime.max.time()),
-            expand=True,
-        )
-        events = []
-        for item in results:
-            try:
-                evt = self._caldav_to_event(item)
-                if evt:
-                    events.append(evt)
-            except Exception as e:
-                log.warning("CalDAV 이벤트 파싱 실패: %s", e)
-        return events
 
     def fetch_all_events(self, start: date, end: date) -> List[Event]:
         """모든 캘린더에서 이벤트 가져오기."""
@@ -136,11 +101,10 @@ class CalDAVClient:
                     try:
                         evt = self._caldav_to_event(item)
                         if evt:
-                            # UID 저장
-                            ical = __import__('icalendar').Calendar.from_ical(item.data)
+                            ical = iCalendar.from_ical(item.data)
                             for comp in ical.walk():
                                 if comp.name == "VEVENT" and comp.get("uid"):
-                                    evt.caldav_uid = str(comp.get("uid"))
+                                    evt.remote_uid = str(comp.get("uid"))
                                     break
                             all_events.append(evt)
                     except Exception as e:
@@ -159,23 +123,17 @@ class CalDAVClient:
         return str(created.id) if created.id else ""
 
     def _find_event_on_server(self, uid: str, cal_url: str = None):
-        """서버에서 UID로 이벤트 객체를 찾는다. 여러 방법 시도."""
+        """서버에서 UID로 이벤트 객체를 찾는다."""
         cal = self.get_calendar(cal_url)
-
-        # 방법 1: event_by_uid (표준)
         try:
             return cal.event_by_uid(uid)
         except Exception:
             pass
-
-        # 방법 2: URL 직접 구성 (iCloud 형식: uid.ics)
         try:
             event_url = f"{cal.url}{uid}.ics"
             return cal.event_by_url(event_url)
         except Exception:
             pass
-
-        # 방법 3: 전체 검색으로 UID 매칭
         try:
             results = cal.events()
             for item in results:
@@ -184,11 +142,9 @@ class CalDAVClient:
                     return item
         except Exception:
             pass
-
         return None
 
-    def update_event(self, evt: Event, uid: str,
-                     cal_url: str = None) -> bool:
+    def update_event(self, evt: Event, uid: str, cal_url: str = None) -> bool:
         """서버 이벤트 수정."""
         try:
             event = self._find_event_on_server(uid, cal_url)
@@ -233,7 +189,6 @@ class CalDAVClient:
                 description=str(comp.get("description", "")),
             )
             if isinstance(dt, datetime):
-                # 타임존 있으면 KST로 변환
                 if dt.tzinfo is not None:
                     dt = dt.astimezone(KST)
                 evt.event_date = dt.date()
@@ -257,7 +212,6 @@ class CalDAVClient:
         cal = iCalendar()
         cal.add("prodid", "-//TinyCalendar//CalDAV//KO")
         cal.add("version", "2.0")
-
         vevent = iEvent()
         if uid:
             vevent.add("uid", uid)
@@ -265,7 +219,6 @@ class CalDAVClient:
         if evt.description:
             vevent["description"] = vText(evt.description)
         vevent.add("dtstamp", datetime.now())
-
         if evt.is_all_day:
             vevent.add("dtstart", evt.event_date)
             vevent.add("dtend", evt.event_date + timedelta(days=1))
@@ -278,6 +231,5 @@ class CalDAVClient:
                 vevent.add("dtend",
                            datetime.combine(evt.event_date, evt.end_time,
                                             tzinfo=KST))
-
         cal.add_component(vevent)
         return cal.to_ical().decode("utf-8")

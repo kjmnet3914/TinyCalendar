@@ -215,8 +215,7 @@ class GoogleCalendarClient:
             description=description,
         )
 
-        # 이벤트 ID를 caldav_uid에 저장 (재활용)
-        evt.caldav_uid = item.get("id", "")
+        evt.remote_uid = item.get("id", "")
 
         KST = timezone(timedelta(hours=9))
         if "date" in start_info:

@@ -11,3 +11,4 @@ _*.py
 .DS_Store
 Thumbs.db
 tests/
+.claude/settings.local.json
