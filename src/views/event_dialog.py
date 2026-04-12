@@ -85,9 +85,9 @@ class EventDialog(QDialog):
         # 저장 위치 (신규 추가 시에만)
         if not self._event:
             self._target_combo = QComboBox()
-            self._target_combo.addItem("💾 로컬 (이 PC에만 저장)", None)
+            self._target_combo.addItem("[PC] 로컬 (이 PC에만 저장)", None)
             for acc in self._writable_accounts:
-                icon = "☁️" if acc.account_type == "icloud" else "📅"
+                icon = "[iC]" if acc.account_type == "icloud" else "[S]"
                 self._target_combo.addItem(
                     f"{icon} {acc.name} ({acc.account_type})", acc.id)
             self._target_combo.currentIndexChanged.connect(self._on_target_changed)
@@ -98,7 +98,7 @@ class EventDialog(QDialog):
         else:
             self._target_combo = None
             if self._event.is_external:
-                info = QLabel("☁️ 서버 동기화 일정")
+                info = QLabel("[S] 서버 동기화 일정")
                 info.setStyleSheet(
                     f"color:{COLORS['text_secondary']}; font-size:12px; "
                     f"background:{COLORS['bg_tertiary']}; padding:6px 10px; border-radius:4px;")

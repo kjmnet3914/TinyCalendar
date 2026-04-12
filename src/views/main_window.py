@@ -3,8 +3,8 @@ import logging
 from datetime import date, datetime
 from collections import defaultdict
 
-from PySide6.QtCore import Qt, QTimer, QThread, Signal
-from PySide6.QtGui import QFont, QAction
+from PySide6.QtCore import Qt, QTimer, QThread, Signal, QSettings
+from PySide6.QtGui import QFont, QAction, QShortcut, QKeySequence
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QPushButton, QFrame, QScrollArea,
@@ -17,6 +17,8 @@ from src.models.event import Event
 from src.views.calendar_widget import CalendarWidget
 from src.views.event_dialog import EventDialog
 from src.views.account_dialog import AccountDialog
+from src.views.paste_dialog import PasteDialog
+from src.views.rules_dialog import RulesDialog
 from src.views.styles import COLORS
 
 log = logging.getLogger(__name__)
@@ -58,14 +60,15 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setMinimumSize(960, 660)
-        self.resize(1060, 720)
 
         self._ctrl = CalendarController()
         self._year = date.today().year
         self._month = date.today().month
         self._selected = date.today()
+        self._settings = QSettings("TinyCalendar", "MainWindow")
 
         self._build_ui()
+        self._restore_geometry()
         self._synced_years = set()
         self._refresh_all()
 
@@ -136,6 +139,16 @@ class MainWindow(QMainWindow):
         add_btn.clicked.connect(self._add_event)
         nav.addWidget(add_btn)
 
+        paste_btn = QPushButton("+ 텍스트")
+        paste_btn.setToolTip("텍스트로 일정 추가 (Ctrl+Shift+V)")
+        paste_btn.setStyleSheet(
+            f"QPushButton {{ color:#4fc3f7; background:{COLORS['bg_tertiary']}; "
+            f"border:1px solid #4fc3f7; border-radius:6px; padding:6px 12px; "
+            f"font-size:12px; }}"
+            f"QPushButton:hover {{ background:#4fc3f7; color:white; }}")
+        paste_btn.clicked.connect(self._paste_event)
+        nav.addWidget(paste_btn)
+
         ll.addLayout(nav)
 
         self._cal = CalendarWidget()
@@ -190,6 +203,10 @@ class MainWindow(QMainWindow):
         self._status_lbl = QLabel("준비 완료")
         self._status_lbl.setStyleSheet("padding-left:8px;")
         sb.addWidget(self._status_lbl, 1)
+
+        # 단축키: Ctrl+Shift+V → 텍스트로 일정 추가
+        sc = QShortcut(QKeySequence("Ctrl+Shift+V"), self)
+        sc.activated.connect(self._paste_event)
 
     # ══════════════════════════════════════════════════
     #  새로고침
@@ -256,14 +273,14 @@ class MainWindow(QMainWindow):
         if evt.is_external:
             acc = self._ctrl.get_account_by_id(evt.account_id)
             if acc and acc.is_readonly:
-                lock = QLabel("🔒")
+                lock = QLabel("[R]")
                 lock.setToolTip("구독 일정 (읽기 전용)")
-                lock.setStyleSheet("font-size:12px; background:transparent;")
+                lock.setStyleSheet(f"font-size:10px; color:{COLORS['text_muted']}; background:transparent;")
                 top.addWidget(lock)
             elif acc:
-                cloud = QLabel("☁️")
+                cloud = QLabel("[S]")
                 cloud.setToolTip("서버 일정 (수정 가능)")
-                cloud.setStyleSheet("font-size:12px; background:transparent;")
+                cloud.setStyleSheet(f"font-size:10px; color:#4fc3f7; background:transparent;")
                 top.addWidget(cloud)
 
         cl.addLayout(top)
@@ -297,11 +314,11 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         acc = self._ctrl.get_account_by_id(evt.account_id) if evt.is_external else None
         if acc and acc.is_readonly:
-            open_act = QAction("🌐 원본 캘린더 열기", self)
+            open_act = QAction("원본 캘린더 열기", self)
             open_act.triggered.connect(lambda: self._open_source(evt))
             menu.addAction(open_act)
             menu.addSeparator()
-            info_act = QAction("🔒 읽기 전용 일정", self)
+            info_act = QAction("[R] 읽기 전용 일정", self)
             info_act.setEnabled(False)
             menu.addAction(info_act)
         else:
@@ -494,7 +511,7 @@ class MainWindow(QMainWindow):
             f"QMenuBar::item {{ padding:6px 12px; border-radius:4px; }}"
             f"QMenuBar::item:selected {{ background:{COLORS['bg_hover']}; }}")
 
-        sync_act = QAction("🔄 동기화", self)
+        sync_act = QAction("동기화", self)
         sync_act.triggered.connect(self._manual_sync_all)
         mb.addAction(sync_act)
 
@@ -503,14 +520,22 @@ class MainWindow(QMainWindow):
         imp_file.triggered.connect(self._import_ics_file)
         file_menu.addAction(imp_file)
         file_menu.addSeparator()
+        paste_act = QAction("텍스트로 일정 추가  (Ctrl+Shift+V)", self)
+        paste_act.triggered.connect(self._paste_event)
+        file_menu.addAction(paste_act)
+        file_menu.addSeparator()
         exp = QAction("일정 내보내기 (.ics)...", self)
         exp.triggered.connect(self._export_ics)
         file_menu.addAction(exp)
 
-        # 통합 계정 관리 (구독 + CalDAV → 하나)
         acc_act = QAction("계정 관리", self)
         acc_act.triggered.connect(self._manage_accounts)
         mb.addAction(acc_act)
+
+        settings_menu = mb.addMenu("설정")
+        rules_act = QAction("AI 파싱 규칙 설정...", self)
+        rules_act.triggered.connect(self._edit_rules)
+        settings_menu.addAction(rules_act)
 
     def _import_ics_file(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -544,6 +569,21 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self._set_status("❌ 내보내기 실패")
             QMessageBox.critical(self, "내보내기 실패", f"오류: {e}")
+
+    def _paste_event(self):
+        """텍스트 붙여넣기 → 일정 자동 생성."""
+        dlg = PasteDialog(self, default_date=self._selected)
+        if dlg.exec():
+            evt = dlg.get_event()
+            self._ctrl.add_event(evt)
+            self._set_status(f"'{evt.title}' 일정 추가 완료")
+            self._selected = evt.event_date
+            self._year, self._month = evt.event_date.year, evt.event_date.month
+            self._refresh_all()
+
+    def _edit_rules(self):
+        dlg = RulesDialog(self)
+        dlg.exec()
 
     def _manage_accounts(self):
         dlg = AccountDialog(self, self._ctrl, center_year=self._year)
@@ -622,9 +662,18 @@ class MainWindow(QMainWindow):
         except Exception:
             log.exception("백그라운드 동기화 중 오류 발생")
 
+    # ── 크기 저장/복원 ────────────────────────────────────
+    def _restore_geometry(self):
+        geo = self._settings.value("geometry")
+        if geo:
+            self.restoreGeometry(geo)
+        else:
+            self.resize(1060, 720)
+
     # ── 종료 ────────────────────────────────────────────
     def closeEvent(self, ev):
         try:
+            self._settings.setValue("geometry", self.saveGeometry())
             self._sync_timer.stop()
             self._ctrl.close()
         except Exception:

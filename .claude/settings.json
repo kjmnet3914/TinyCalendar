@@ -2,6 +2,9 @@
   "permissions": {
     "allow": [
       "Bash(python main.py)"
+    ],
+    "additionalDirectories": [
+      "D:\\0_proj\\code26\\TinyCanlender"
     ]
   }
 }
