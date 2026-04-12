@@ -10,3 +10,4 @@ _*.py
 .gemini/
 .DS_Store
 Thumbs.db
+tests/

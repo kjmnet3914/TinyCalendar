@@ -142,6 +142,18 @@ class SubscriptionDialog(QDialog):
         cl = QHBoxLayout(card)
         cl.setContentsMargins(12, 8, 12, 8)
 
+        # 표시/숨김 토글 버튼
+        vis_btn = QPushButton("👁" if sub.enabled else "🚫")
+        vis_btn.setFixedSize(28, 28)
+        vis_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        vis_btn.setToolTip("표시/숨김 전환")
+        vis_btn.setStyleSheet(
+            f"QPushButton {{ background:transparent; border:none; font-size:14px; }}"
+            f"QPushButton:hover {{ background:rgba(255,255,255,0.1); border-radius:14px; }}"
+        )
+        vis_btn.clicked.connect(lambda _, s=sub: self._toggle_visibility(s))
+        cl.addWidget(vis_btn)
+
         # 색상 버튼 (클릭 → 색상 변경 팝업)
         color_btn = QPushButton()
         color_btn.setFixedSize(24, 24)
@@ -158,6 +170,8 @@ class SubscriptionDialog(QDialog):
         info = QVBoxLayout()
         name = QLabel(sub.name)
         name.setFont(QFont("Malgun Gothic", 11, QFont.Weight.Bold))
+        if not sub.enabled:
+            name.setStyleSheet(f"color:{COLORS['text_muted']};")
         info.addWidget(name)
 
         url_lbl = QLabel(sub.url[:50] + "..." if len(sub.url) > 50 else sub.url)
@@ -216,6 +230,20 @@ class SubscriptionDialog(QDialog):
         wa.setDefaultWidget(grid_widget)
         popup.addAction(wa)
         popup.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+
+    def _apply_sub_color(self, sub: Subscription, color: str, popup: QMenu):
+        """선택된 색상을 구독에 적용하고 DB 업데이트."""
+        popup.close()
+        sub.color = color
+        self._ctrl.update_subscription(sub)
+        self._ctrl.update_subscription_event_colors(sub.id, color)
+        self._refresh_list()
+
+    def _toggle_visibility(self, sub: Subscription):
+        """구독 표시/숨김 전환."""
+        sub.enabled = not sub.enabled
+        self._ctrl.db.update_subscription(sub)
+        self._refresh_list()
 
     # ── 동작 ────────────────────────────────────────────
     @staticmethod

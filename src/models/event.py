@@ -18,11 +18,18 @@ class Event:
     repeat_type: str = "none"          # none, daily, weekly, monthly, yearly
     repeat_end_date: Optional[date] = None
     subscription_id: Optional[int] = None  # 구독 일정이면 구독 ID
+    caldav_uid: Optional[str] = None       # CalDAV 서버 이벤트 UID
+    caldav_account_id: Optional[int] = None  # CalDAV 계정 ID
 
     @property
     def is_subscription(self) -> bool:
         """구독에서 가져온 일정인지 여부"""
         return self.subscription_id is not None
+
+    @property
+    def is_caldav(self) -> bool:
+        """CalDAV 서버 일정인지 여부"""
+        return self.caldav_account_id is not None
 
     @property
     def time_str(self) -> str:

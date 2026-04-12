@@ -2,13 +2,13 @@
 from datetime import date, datetime
 from collections import defaultdict
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QThread, Signal, QObject
 from PySide6.QtGui import QFont, QAction
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
     QLabel, QPushButton, QFrame, QScrollArea,
     QStatusBar, QSizePolicy, QMenu, QMessageBox, QWidgetAction,
-    QFileDialog, QInputDialog, QMenuBar,
+    QFileDialog, QInputDialog, QMenuBar, QApplication,
 )
 
 from src.controllers.calendar_controller import CalendarController
@@ -16,6 +16,7 @@ from src.models.event import Event
 from src.views.calendar_widget import CalendarWidget
 from src.views.event_dialog import EventDialog
 from src.views.subscription_dialog import SubscriptionDialog
+from src.views.caldav_dialog import CalDAVDialog
 from src.views.styles import COLORS
 
 MONTH_NAMES = [
@@ -25,12 +26,46 @@ MONTH_NAMES = [
 WEEKDAY_KR = ["월", "화", "수", "목", "금", "토", "일"]
 
 
+class SyncWorker(QThread):
+    """비동기 동기화 워커 — UI 멈춤 방지."""
+    progress = Signal(str)           # 진행 상태 메시지
+    finished_result = Signal(list)   # 결과 리스트
+
+    def __init__(self, ctrl, year, month):
+        super().__init__()
+        self._ctrl = ctrl
+        self._year = year
+        self._month = month
+
+    def run(self):
+        lines = []
+        # 1) CalDAV 동기화 (표시 월 ±1개월)
+        self.progress.emit(f"⛳ CalDAV 동기화 중...")
+        try:
+            caldav_results = self._ctrl.sync_all_caldav(
+                center_year=self._year, center_month=self._month)
+            for name, count, err in caldav_results:
+                lines.append(f"❌ {name}: {err}" if err else f"✅ {name}: {count}개")
+        except Exception as e:
+            lines.append(f"❌ CalDAV: {e}")
+
+        # 2) 구독 동기화
+        self.progress.emit(f"⛳ 구독 동기화 중...")
+        try:
+            sub_results = self._ctrl.sync_all_subscriptions()
+            for name, count, err in sub_results:
+                lines.append(f"❌ {name}: {err}" if err else f"✅ {name}: {count}개")
+        except Exception as e:
+            lines.append(f"❌ 구독: {e}")
+
+        self.finished_result.emit(lines)
+
+
 class MainWindow(QMainWindow):
     """TinyCalendar 메인 윈도우"""
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("TinyCalendar")
         self.setMinimumSize(960, 660)
         self.resize(1060, 720)
 
@@ -40,6 +75,7 @@ class MainWindow(QMainWindow):
         self._selected = date.today()
 
         self._build_ui()
+        self._synced_years = set()   # 동기화된 연도 범위
         self._refresh_all()
 
         # 백그라운드 동기화 타이머 (60초마다 체크)
@@ -47,7 +83,7 @@ class MainWindow(QMainWindow):
         self._sync_timer.timeout.connect(self._background_sync)
         self._sync_timer.start(60_000)  # 1분
         # 초기 동기화 (3초 후)
-        QTimer.singleShot(3000, self._background_sync)
+        QTimer.singleShot(3000, self._initial_sync)
 
     # ══════════════════════════════════════════════════
     #  UI 구성
@@ -157,13 +193,21 @@ class MainWindow(QMainWindow):
         scroll.setWidget(self._events_container)
         sl.addWidget(scroll, stretch=1)
 
+        # 사이드바 하단 일정 추가 버튼
+        side_add = QPushButton("+ 일정 추가")
+        side_add.setObjectName("accentButton")
+        side_add.setCursor(Qt.CursorShape.PointingHandCursor)
+        side_add.clicked.connect(self._add_event)
+        sl.addWidget(side_add)
+
         root.addWidget(self._sidebar)
 
-        # 상태바
+        # 상태바 (작업 진행/완료 표시 전용)
         sb = QStatusBar()
         self.setStatusBar(sb)
-        self._status_lbl = QLabel()
-        sb.addWidget(self._status_lbl)
+        self._status_lbl = QLabel("준비 완료")
+        self._status_lbl.setStyleSheet("padding-left:8px;")
+        sb.addWidget(self._status_lbl, 1)
 
     # ══════════════════════════════════════════════════
     #  새로고침
@@ -181,7 +225,7 @@ class MainWindow(QMainWindow):
         self._cal.populate(self._year, self._month, self._selected,
                            holidays_map, dict(by_day))
         self._refresh_sidebar()
-        self._update_status()
+        self._update_title()
 
     def _refresh_sidebar(self):
         d = self._selected
@@ -234,6 +278,11 @@ class MainWindow(QMainWindow):
             lock.setToolTip("구독 일정 (읽기 전용)")
             lock.setStyleSheet("font-size:12px; background:transparent;")
             top.addWidget(lock)
+        elif evt.is_caldav:
+            cloud = QLabel("☁️")
+            cloud.setToolTip("CalDAV 서버 일정 (수정 가능)")
+            cloud.setStyleSheet("font-size:12px; background:transparent;")
+            top.addWidget(cloud)
 
         cl.addLayout(top)
 
@@ -316,10 +365,18 @@ class MainWindow(QMainWindow):
                 return s
         return None
 
-    def _update_status(self):
+    def _update_title(self):
+        """타이틀바에 오늘 날짜 표시."""
         t = date.today()
         wd = WEEKDAY_KR[t.weekday()]
-        self._status_lbl.setText(f"  오늘: {t.year}년 {t.month}월 {t.day}일 ({wd})")
+        self.setWindowTitle(
+            f"TinyCalendar — {t.year}년 {t.month}월 {t.day}일 ({wd})"
+        )
+
+    def _set_status(self, msg: str):
+        """상태바 메시지 설정 (마지막 작업 항상 유지)."""
+        self._status_lbl.setText(f"  {msg}")
+        QApplication.processEvents()  # 즉시 UI 반영
 
     # ══════════════════════════════════════════════════
     #  년/월 선택 팝업
@@ -344,6 +401,8 @@ class MainWindow(QMainWindow):
         if chosen and chosen.data() is not None:
             self._year = chosen.data()
             self._refresh_all()
+            # 연도 변경 시 동기화 체크
+            QTimer.singleShot(500, lambda: self._sync_for_year(self._year))
 
     def _pick_month(self):
         """월 클릭 → 12개월 그리드 팝업"""
@@ -386,18 +445,24 @@ class MainWindow(QMainWindow):
     #  네비게이션
     # ══════════════════════════════════════════════════
     def _go_prev(self):
+        old_year = self._year
         if self._month == 1:
             self._month, self._year = 12, self._year - 1
         else:
             self._month -= 1
         self._refresh_all()
+        if self._year != old_year:
+            QTimer.singleShot(500, lambda: self._sync_for_year(self._year))
 
     def _go_next(self):
+        old_year = self._year
         if self._month == 12:
             self._month, self._year = 1, self._year + 1
         else:
             self._month += 1
         self._refresh_all()
+        if self._year != old_year:
+            QTimer.singleShot(500, lambda: self._sync_for_year(self._year))
 
     def _go_today(self):
         t = date.today()
@@ -419,10 +484,20 @@ class MainWindow(QMainWindow):
     #  일정 CRUD
     # ══════════════════════════════════════════════════
     def _add_event(self):
-        dlg = EventDialog(self, default_date=self._selected)
+        accounts = self._ctrl.db.get_all_caldav_accounts()
+        dlg = EventDialog(self, default_date=self._selected,
+                          caldav_accounts=accounts)
         if dlg.exec():
             evt = dlg.get_event()
-            self._ctrl.add_event(evt)
+            acc_id = dlg.selected_account_id
+            if acc_id is not None:
+                self._set_status(f"⛳ '{evt.title}' 서버에 저장 중...")
+                evt.caldav_account_id = acc_id
+                self._ctrl.add_event_to_server(evt, acc_id)
+                self._set_status(f"✅ '{evt.title}' 서버 저장 완료")
+            else:
+                self._ctrl.add_event(evt)
+                self._set_status(f"✅ '{evt.title}' 일정 추가 완료")
             self._selected = evt.event_date
             self._year, self._month = evt.event_date.year, evt.event_date.month
             self._refresh_all()
@@ -431,7 +506,9 @@ class MainWindow(QMainWindow):
         dlg = EventDialog(self, event=evt)
         if dlg.exec():
             updated = dlg.get_event()
+            self._set_status(f"⛳ '{updated.title}' 수정 중...")
             self._ctrl.update_event(updated)
+            self._set_status(f"✅ '{updated.title}' 수정 완료")
             self._refresh_all()
 
     def _delete_event(self, evt: Event):
@@ -442,6 +519,7 @@ class MainWindow(QMainWindow):
         )
         if r == QMessageBox.StandardButton.Yes:
             self._ctrl.delete_event(evt.id)
+            self._set_status(f"✅ '{evt.title}' 삭제 완료")
             self._refresh_all()
 
     # ══════════════════════════════════════════════════
@@ -456,6 +534,12 @@ class MainWindow(QMainWindow):
             f"QMenuBar::item:selected {{ background:{COLORS['bg_hover']}; }}"
         )
 
+        # 동기화 (최상단, 하위메뉴 없음)
+        sync_act = QAction("🔄 동기화", self)
+        sync_act.triggered.connect(self._manual_sync_all)
+        mb.addAction(sync_act)
+
+        # 파일
         file_menu = mb.addMenu("파일")
 
         imp_file = QAction("iCal 파일 가져오기 (.ics)...", self)
@@ -468,16 +552,15 @@ class MainWindow(QMainWindow):
         exp.triggered.connect(self._export_ics)
         file_menu.addAction(exp)
 
-        # 구독 메뉴
-        sub_menu = mb.addMenu("구독")
+        # 구독 관리 (직접 클릭)
+        sub_act = QAction("구독 관리", self)
+        sub_act.triggered.connect(self._manage_subscriptions)
+        mb.addAction(sub_act)
 
-        manage = QAction("구독 관리...", self)
-        manage.triggered.connect(self._manage_subscriptions)
-        sub_menu.addAction(manage)
-
-        sync_now = QAction("지금 전체 동기화", self)
-        sync_now.triggered.connect(self._manual_sync_all)
-        sub_menu.addAction(sync_now)
+        # CalDAV 관리 (직접 클릭)
+        caldav_act = QAction("CalDAV 관리", self)
+        caldav_act.triggered.connect(self._manage_caldav)
+        mb.addAction(caldav_act)
 
     def _import_ics_file(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -487,12 +570,15 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
+            self._set_status("⛳ ICS 파일 가져오는 중...")
             count = self._ctrl.import_ics_file(path)
+            self._set_status(f"✅ {count}개 일정 가져오기 완료")
             QMessageBox.information(
                 self, "가져오기 완료", f"{count}개 일정을 가져왔습니다."
             )
             self._refresh_all()
         except Exception as e:
+            self._set_status(f"❌ 가져오기 실패")
             QMessageBox.critical(self, "가져오기 실패", f"오류: {e}")
 
     def _export_ics(self):
@@ -503,11 +589,14 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
+            self._set_status("⛳ ICS 내보내는 중...")
             count = self._ctrl.export_ics(path)
+            self._set_status(f"✅ {count}개 일정 내보내기 완료")
             QMessageBox.information(
                 self, "내보내기 완료", f"{count}개 일정을 내보냈습니다.\n{path}"
             )
         except Exception as e:
+            self._set_status(f"❌ 내보내기 실패")
             QMessageBox.critical(self, "내보내기 실패", f"오류: {e}")
 
     def _manage_subscriptions(self):
@@ -515,16 +604,65 @@ class MainWindow(QMainWindow):
         dlg.exec()
         self._refresh_all()
 
-    def _manual_sync_all(self):
-        results = self._ctrl.sync_all_subscriptions()
-        if not results:
-            QMessageBox.information(self, "동기화", "등록된 구독이 없습니다.")
-            return
-        lines = []
-        for name, count, err in results:
-            lines.append(f"❌ {name}: {err}" if err else f"✅ {name}: {count}개")
-        QMessageBox.information(self, "동기화 결과", "\n".join(lines))
+    def _manage_caldav(self):
+        dlg = CalDAVDialog(self, self._ctrl, center_year=self._year)
+        dlg.exec()
         self._refresh_all()
+
+    def _manual_sync_all(self):
+        """통합 수동 동기화 (구독 + CalDAV, 표시 월 ±1개월) — 비동기."""
+        if hasattr(self, '_sync_worker') and self._sync_worker.isRunning():
+            self._set_status("⚠️ 동기화 이미 진행 중...")
+            return
+        yr, mo = self._year, self._month
+        rng = self._calc_range_str(yr, mo)
+        self._set_status(f"⛳ 동기화 중... ({rng})")
+        self._sync_worker = SyncWorker(self._ctrl, yr, mo)
+        self._sync_worker.progress.connect(self._set_status)
+        self._sync_worker.finished_result.connect(
+            lambda lines, rng=rng: self._on_sync_done(lines, rng))
+        self._sync_worker.start()
+
+    def _on_sync_done(self, lines, rng):
+        """동기화 완료 콜백 (UI 스레드에서 호출됨)."""
+        if not lines:
+            self._set_status("ℹ️ 동기화할 계정/구독 없음")
+        else:
+            self._set_status(f"✅ 동기화 완료 ({len(lines)}개 항목) — {rng}")
+        self._synced_years.add(self._year)
+        self._refresh_all()
+
+    @staticmethod
+    def _calc_range_str(yr, mo):
+        """동기화 범위 문자열 계산."""
+        if mo == 1:
+            s_yr, s_mo = yr - 1, 12
+        else:
+            s_yr, s_mo = yr, mo - 1
+        if mo == 12:
+            e_yr, e_mo = yr + 1, 1
+        else:
+            e_yr, e_mo = yr, mo + 1
+        return f"{s_yr}/{s_mo:02d} ~ {e_yr}/{e_mo:02d}"
+
+    def _initial_sync(self):
+        """초기 동기화 (앱 시작 3초 후) — DB가 비어있을 때만."""
+        accs = self._ctrl.db.get_all_caldav_accounts()
+        if accs:
+            has_data = any(
+                self._ctrl.db.get_events_by_caldav_account(a.id)
+                for a in accs if a.enabled
+            )
+            if not has_data:
+                self._manual_sync_all()  # 비동기 동기화
+                return
+        self._background_sync()
+
+    def _sync_for_year(self, year: int):
+        """특정 연도로 이동 시 CalDAV 동기화. 이미 동기화된 연도면 스킵."""
+        if year in self._synced_years:
+            return
+        self._manual_sync_all()  # 비동기 동기화
 
     def _background_sync(self):
         """백그라운드 자동 동기화 (1분마다 호출됨)"""
@@ -535,19 +673,19 @@ class MainWindow(QMainWindow):
             for sub in subs:
                 if not sub.enabled:
                     continue
-                # 마지막 동기화 시간 확인
                 if sub.last_sync:
                     last = datetime.fromisoformat(sub.last_sync)
                     elapsed = (now - last).total_seconds() / 60
                     if elapsed < sub.sync_interval_min:
                         continue
-                # 동기화 실행
+                self._set_status(f"⛳ 구독 동기화: {sub.name}...")
                 self._ctrl.sync_subscription(sub)
                 synced_any = True
             if synced_any:
+                self._set_status("✅ 구독 동기화 완료")
                 self._refresh_all()
         except Exception:
-            pass  # 백그라운드 동기화 실패는 무시 (다음 주기에 재시도)
+            pass
 
     # ── 종료 ────────────────────────────────────────────
     def closeEvent(self, ev):
