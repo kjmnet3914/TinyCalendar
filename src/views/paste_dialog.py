@@ -7,10 +7,11 @@ from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout,
     QLabel, QTextEdit, QLineEdit, QPushButton,
     QCheckBox, QTimeEdit, QDateEdit, QFrame,
-    QMessageBox, QProgressBar, QApplication,
+    QMessageBox, QProgressBar, QApplication, QComboBox,
 )
 
 from src.models.event import Event
+from src.models.account import Account
 from src.utils.text_parser import parse_event_text, is_available, save_api_key, get_api_key
 from src.views.styles import COLORS
 
@@ -48,7 +49,8 @@ class _ParseWorker(QThread):
 class PasteDialog(QDialog):
     """텍스트를 붙여넣으면 Claude API가 일정 정보를 추출하는 다이얼로그."""
 
-    def __init__(self, parent=None, default_date: date = None):
+    def __init__(self, parent=None, default_date: date = None,
+                 writable_accounts: list = None):
         super().__init__(parent)
         self.setWindowTitle("텍스트로 일정 추가")
         self.setMinimumSize(580, 560)
@@ -56,6 +58,7 @@ class PasteDialog(QDialog):
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
         self.setStyleSheet(_STYLE)
         self._default_date = default_date or date.today()
+        self._writable_accounts = writable_accounts or []
         self._build_ui()
 
     def _build_ui(self):
@@ -98,14 +101,14 @@ class PasteDialog(QDialog):
         self._progress_bar.setRange(0, 0)  # 무한 진행
         self._progress_bar.setStyleSheet(
             f"QProgressBar {{ background:{COLORS['bg_tertiary']}; border:none; border-radius:3px; }}"
-            f"QProgressBar::chunk {{ background:#4fc3f7; border-radius:3px; }}")
+            f"QProgressBar::chunk {{ background:{COLORS['info']}; border-radius:3px; }}")
         self._progress_bar.setVisible(False)
         parse_row.addWidget(self._progress_bar)
 
         parse_btn = QPushButton("AI 분석")
         parse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         parse_btn.setStyleSheet(
-            f"QPushButton {{ color:white; background:#4fc3f7; border:none; "
+            f"QPushButton {{ color:white; background:{COLORS['info']}; border:none; "
             f"border-radius:6px; padding:8px 24px; font-size:13px; "
             f"font-weight:bold; font-family:'{FONT}'; }}"
             f"QPushButton:hover {{ background:#29b6f6; }}")
@@ -196,6 +199,23 @@ class PasteDialog(QDialog):
         memo_row.addWidget(self._memo_edit)
         lay.addLayout(memo_row)
 
+        # 저장 위치
+        target_row = QHBoxLayout()
+        tgl = QLabel("저장 위치")
+        tgl.setFixedWidth(50)
+        tgl.setFont(QFont(FONT, 11))
+        tgl.setStyleSheet(f"color:{COLORS['text_secondary']};")
+        target_row.addWidget(tgl)
+        self._target_combo = QComboBox()
+        self._target_combo.setMinimumHeight(30)
+        self._target_combo.addItem("[PC] 로컬 (이 PC에만 저장)", None)
+        for acc in self._writable_accounts:
+            icon = "[iC]" if acc.account_type == "icloud" else "[S]"
+            self._target_combo.addItem(
+                f"{icon} {acc.name} ({acc.account_type})", acc.id)
+        target_row.addWidget(self._target_combo, stretch=1)
+        lay.addLayout(target_row)
+
         # 버튼
         btn_row = QHBoxLayout()
         btn_row.addStretch()
@@ -229,7 +249,7 @@ class PasteDialog(QDialog):
         icon = QLabel("AI")
         icon.setFont(QFont(FONT, 24, QFont.Weight.Bold))
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon.setStyleSheet(f"color:#4fc3f7;")
+        icon.setStyleSheet(f"color:{COLORS['info']};")
         lay.addWidget(icon)
 
         title = QLabel("Anthropic API 키가 필요합니다")
@@ -260,7 +280,7 @@ class PasteDialog(QDialog):
         save_key_btn = QPushButton("저장")
         save_key_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         save_key_btn.setStyleSheet(
-            f"QPushButton {{ color:white; background:#4fc3f7; border:none; "
+            f"QPushButton {{ color:white; background:{COLORS['info']}; border:none; "
             f"border-radius:6px; padding:8px 20px; font-size:13px; "
             f"font-family:'{FONT}'; }}"
             f"QPushButton:hover {{ background:#29b6f6; }}")
@@ -353,7 +373,17 @@ class PasteDialog(QDialog):
             QMessageBox.warning(self, "알림", "제목을 입력하세요.")
             self._title_edit.setFocus()
             return
+        if not self._all_day.isChecked():
+            if self._start_edit.time() >= self._end_edit.time():
+                QMessageBox.warning(self, "알림",
+                                    "종료 시간이 시작 시간보다 늦어야 합니다.")
+                self._end_edit.setFocus()
+                return
         self.accept()
+
+    @property
+    def selected_account_id(self):
+        return self._target_combo.currentData()
 
     def get_event(self) -> Event:
         qd = self._date_edit.date()

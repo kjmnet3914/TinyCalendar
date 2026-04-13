@@ -129,15 +129,15 @@ def parse_event_text(text: str) -> dict:
 
     import anthropic
     import httpx
-    http_client = httpx.Client(verify=False)
-    client = anthropic.Anthropic(api_key=api_key, http_client=http_client)
+    with httpx.Client(verify=False) as http_client:
+        client = anthropic.Anthropic(api_key=api_key, http_client=http_client)
 
-    message = client.messages.create(
-        model="claude-haiku-4-5-20251001",
-        max_tokens=500,
-        system=_build_prompt(),
-        messages=[{"role": "user", "content": text.strip()}],
-    )
+        message = client.messages.create(
+            model="claude-haiku-4-5-20251001",
+            max_tokens=500,
+            system=_build_prompt(),
+            messages=[{"role": "user", "content": text.strip()}],
+        )
 
     raw = message.content[0].text.strip()
     log.info("Claude API 응답: %s", raw)

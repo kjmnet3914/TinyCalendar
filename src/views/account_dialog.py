@@ -130,7 +130,7 @@ class AccountDialog(QDialog):
         hdr.addStretch()
         sync_all = QPushButton("전체 동기화")
         sync_all.setCursor(Qt.CursorShape.PointingHandCursor)
-        sync_all.setStyleSheet(_btn_style("#4fc3f7"))
+        sync_all.setStyleSheet(_btn_style("{COLORS['info']}"))
         sync_all.clicked.connect(self._sync_all)
         hdr.addWidget(sync_all)
         ll.addLayout(hdr)
@@ -150,7 +150,7 @@ class AccountDialog(QDialog):
         self._progress_bar.setTextVisible(False)
         self._progress_bar.setStyleSheet(
             f"QProgressBar {{ background:{COLORS['bg_tertiary']}; border:none; border-radius:3px; }}"
-            f"QProgressBar::chunk {{ background:#4fc3f7; border-radius:3px; }}")
+            f"QProgressBar::chunk {{ background:{COLORS['info']}; border-radius:3px; }}")
         pw.addWidget(self._progress_bar)
         ll.addWidget(self._progress_wrap)
 
@@ -429,9 +429,9 @@ class AccountDialog(QDialog):
         sync_btn = QPushButton("  동기화  ")
         sync_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         sync_btn.setStyleSheet(
-            f"QPushButton {{ color:#4fc3f7; background:transparent; "
-            f"border:1px solid #4fc3f7; {_card_btn_base} }}"
-            f"QPushButton:hover {{ background:#4fc3f7; color:white; }}")
+            f"QPushButton {{ color:{COLORS['info']}; background:transparent; "
+            f"border:1px solid {COLORS['info']}; {_card_btn_base} }}"
+            f"QPushButton:hover {{ background:{COLORS['info']}; color:white; }}")
         sync_btn.clicked.connect(lambda _, a=acc: self._sync_account(a))
         cl.addWidget(sync_btn)
 

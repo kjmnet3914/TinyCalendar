@@ -142,10 +142,10 @@ class MainWindow(QMainWindow):
         paste_btn = QPushButton("+ 텍스트")
         paste_btn.setToolTip("텍스트로 일정 추가 (Ctrl+Shift+V)")
         paste_btn.setStyleSheet(
-            f"QPushButton {{ color:#4fc3f7; background:{COLORS['bg_tertiary']}; "
-            f"border:1px solid #4fc3f7; border-radius:6px; padding:6px 12px; "
+            f"QPushButton {{ color:{COLORS['info']}; background:{COLORS['bg_tertiary']}; "
+            f"border:1px solid {COLORS['info']}; border-radius:6px; padding:6px 12px; "
             f"font-size:12px; }}"
-            f"QPushButton:hover {{ background:#4fc3f7; color:white; }}")
+            f"QPushButton:hover {{ background:{COLORS['info']}; color:white; }}")
         paste_btn.clicked.connect(self._paste_event)
         nav.addWidget(paste_btn)
 
@@ -284,7 +284,7 @@ class MainWindow(QMainWindow):
             elif acc:
                 cloud = QLabel("[S]")
                 cloud.setToolTip("서버 일정 (수정 가능)")
-                cloud.setStyleSheet(f"font-size:10px; color:#4fc3f7; background:transparent;")
+                cloud.setStyleSheet(f"font-size:10px; color:{COLORS['info']}; background:transparent;")
                 top.addWidget(cloud)
 
         cl.addLayout(top)
@@ -489,12 +489,33 @@ class MainWindow(QMainWindow):
             self._refresh_all()
 
     def _edit_event(self, evt: Event):
-        dlg = EventDialog(self, event=evt)
+        writable = self._ctrl.get_writable_accounts()
+        dlg = EventDialog(self, event=evt, writable_accounts=writable)
         if dlg.exec():
             updated = dlg.get_event()
-            self._set_status(f"⛳ '{updated.title}' 수정 중...")
-            self._ctrl.update_event(updated)
-            self._set_status(f"✅ '{updated.title}' 수정 완료")
+            new_acc_id = dlg.selected_account_id
+            old_acc_id = evt.account_id
+
+            # 저장 위치가 변경된 경우: 기존 삭제 → 새 위치에 생성
+            if new_acc_id != old_acc_id:
+                self._ctrl.delete_event(evt.id)
+                if new_acc_id is not None:
+                    self._set_status(f"⛳ '{updated.title}' 서버로 이동 중...")
+                    updated.account_id = new_acc_id
+                    updated.remote_uid = None
+                    updated.id = None
+                    self._ctrl.add_event_to_server(updated, new_acc_id)
+                    self._set_status(f"✅ '{updated.title}' 서버 저장 완료")
+                else:
+                    updated.account_id = None
+                    updated.remote_uid = None
+                    updated.id = None
+                    self._ctrl.add_event(updated)
+                    self._set_status(f"✅ '{updated.title}' 로컬로 이동 완료")
+            else:
+                self._set_status(f"⛳ '{updated.title}' 수정 중...")
+                self._ctrl.update_event(updated)
+                self._set_status(f"✅ '{updated.title}' 수정 완료")
             self._refresh_all()
 
     def _toggle_cancelled(self, evt: Event):
@@ -586,11 +607,20 @@ class MainWindow(QMainWindow):
 
     def _paste_event(self):
         """텍스트 붙여넣기 → 일정 자동 생성."""
-        dlg = PasteDialog(self, default_date=self._selected)
+        writable = self._ctrl.get_writable_accounts()
+        dlg = PasteDialog(self, default_date=self._selected,
+                          writable_accounts=writable)
         if dlg.exec():
             evt = dlg.get_event()
-            self._ctrl.add_event(evt)
-            self._set_status(f"'{evt.title}' 일정 추가 완료")
+            acc_id = dlg.selected_account_id
+            if acc_id is not None:
+                self._set_status(f"⛳ '{evt.title}' 서버에 저장 중...")
+                evt.account_id = acc_id
+                self._ctrl.add_event_to_server(evt, acc_id)
+                self._set_status(f"✅ '{evt.title}' 서버 저장 완료")
+            else:
+                self._ctrl.add_event(evt)
+                self._set_status(f"✅ '{evt.title}' 일정 추가 완료")
             self._selected = evt.event_date
             self._year, self._month = evt.event_date.year, evt.event_date.month
             self._refresh_all()
@@ -655,9 +685,12 @@ class MainWindow(QMainWindow):
         self._manual_sync_all()
 
     def _background_sync(self):
+        """주기 도달한 계정만 비동기 동기화."""
+        if hasattr(self, '_sync_worker') and self._sync_worker.isRunning():
+            return
         try:
             accounts = self._ctrl.get_accounts()
-            synced_any = False
+            due = []
             now = datetime.now()
             for acc in accounts:
                 if not acc.enabled:
@@ -667,12 +700,14 @@ class MainWindow(QMainWindow):
                     elapsed = (now - last).total_seconds() / 60
                     if elapsed < acc.sync_interval_min:
                         continue
-                self._set_status(f"⛳ 동기화: {acc.name}...")
-                self._ctrl.sync_account(acc, self._year, self._month)
-                synced_any = True
-            if synced_any:
-                self._set_status("✅ 동기화 완료")
-                self._refresh_all()
+                due.append(acc)
+            if due:
+                self._set_status(f"⛳ 백그라운드 동기화 ({len(due)}개)...")
+                self._sync_worker = SyncWorker(
+                    self._ctrl, self._year, self._month)
+                self._sync_worker.finished_result.connect(
+                    lambda lines: self._on_sync_done(lines, "auto"))
+                self._sync_worker.start()
         except Exception:
             log.exception("백그라운드 동기화 중 오류 발생")
 

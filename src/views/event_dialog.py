@@ -82,27 +82,26 @@ class EventDialog(QDialog):
         sep.setStyleSheet(f"background:{COLORS['border']};")
         lay.addWidget(sep)
 
-        # 저장 위치 (신규 추가 시에만)
-        if not self._event:
-            self._target_combo = QComboBox()
-            self._target_combo.addItem("[PC] 로컬 (이 PC에만 저장)", None)
-            for acc in self._writable_accounts:
-                icon = "[iC]" if acc.account_type == "icloud" else "[S]"
-                self._target_combo.addItem(
-                    f"{icon} {acc.name} ({acc.account_type})", acc.id)
-            self._target_combo.currentIndexChanged.connect(self._on_target_changed)
-            target_row = QHBoxLayout()
-            target_row.addWidget(QLabel("저장 위치"))
-            target_row.addWidget(self._target_combo, stretch=1)
-            lay.addLayout(target_row)
-        else:
-            self._target_combo = None
-            if self._event.is_external:
-                info = QLabel("[S] 서버 동기화 일정")
-                info.setStyleSheet(
-                    f"color:{COLORS['text_secondary']}; font-size:12px; "
-                    f"background:{COLORS['bg_tertiary']}; padding:6px 10px; border-radius:4px;")
-                lay.addWidget(info)
+        # 저장 위치
+        self._target_combo = QComboBox()
+        self._target_combo.addItem("[PC] 로컬 (이 PC에만 저장)", None)
+        for acc in self._writable_accounts:
+            icon = "[iC]" if acc.account_type == "icloud" else "[S]"
+            self._target_combo.addItem(
+                f"{icon} {acc.name} ({acc.account_type})", acc.id)
+        self._target_combo.currentIndexChanged.connect(self._on_target_changed)
+        target_row = QHBoxLayout()
+        target_row.addWidget(QLabel("저장 위치"))
+        target_row.addWidget(self._target_combo, stretch=1)
+        lay.addLayout(target_row)
+
+        # 수정 모드: 현재 저장 위치 선택
+        if self._event:
+            cur_acc_id = self._event.account_id
+            for i in range(self._target_combo.count()):
+                if self._target_combo.itemData(i) == cur_acc_id:
+                    self._target_combo.setCurrentIndex(i)
+                    break
 
         self._color_label = QLabel("색상")
         lay.addWidget(self._color_label)

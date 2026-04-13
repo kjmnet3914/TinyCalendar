@@ -18,6 +18,8 @@ COLORS = {
     "holiday":          "#ff6b81",
     "today_bg":         "#e94560",
     "success":          "#2ecc71",
+    "info":             "#4fc3f7",
+    "warning":          "#f39c12",
 }
 
 EVENT_COLORS = [

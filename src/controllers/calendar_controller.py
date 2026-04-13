@@ -57,8 +57,7 @@ class CalendarController:
 
     def add_event_to_server(self, event: Event, account_id: int) -> int:
         """서버에 이벤트 생성 후 로컬 DB에도 저장."""
-        accounts = self.db.get_all_accounts()
-        acc = next((a for a in accounts if a.id == account_id), None)
+        acc = self.db.get_account_by_id(account_id)
         if not acc or acc.is_readonly:
             return self.db.add_event(event)
 
@@ -85,13 +84,9 @@ class CalendarController:
         self.db.toggle_cancelled(event_id)
 
     def delete_event(self, event_id: int):
-        row = self.db.conn.execute(
-            "SELECT * FROM events WHERE id=?", (event_id,)
-        ).fetchone()
-        if row:
-            evt = self.db._row_to_event(row)
-            if evt.is_external and evt.remote_uid:
-                self._push_delete(evt)
+        evt = self.db.get_event_by_id(event_id)
+        if evt and evt.is_external and evt.remote_uid:
+            self._push_delete(evt)
         self.db.delete_event(event_id)
 
     # ── iCalendar 파일 ──────────────────────────────────
@@ -134,10 +129,7 @@ class CalendarController:
         return bool(self.db.get_events_by_account(account_id))
 
     def get_account_by_id(self, acc_id: int) -> Optional[Account]:
-        for a in self.db.get_all_accounts():
-            if a.id == acc_id:
-                return a
-        return None
+        return self.db.get_account_by_id(acc_id)
 
     # ── 동기화 (통합) ───────────────────────────────────
     def sync_account(self, acc: Account,
@@ -182,19 +174,20 @@ class CalendarController:
         """동기화 범위: 중심 월 ±1개월 (3개월)"""
         yr = center_year or date.today().year
         mo = center_month or date.today().month
+        # 시작: 전월 1일
         if mo == 1:
             s_yr, s_mo = yr - 1, 12
         else:
             s_yr, s_mo = yr, mo - 1
         start = date(s_yr, s_mo, 1)
+        # 종료: 다다음월 1일 - 1일 (= 다음월 말일)
         if mo == 12:
+            e_yr, e_mo = yr + 1, 2
+        elif mo == 11:
             e_yr, e_mo = yr + 1, 1
         else:
-            e_yr, e_mo = yr, mo + 1
-        if e_mo == 12:
-            end = date(e_yr, 12, 31)
-        else:
-            end = date(e_yr, e_mo + 1, 1) - timedelta(days=1)
+            e_yr, e_mo = yr, mo + 2
+        end = date(e_yr, e_mo, 1) - timedelta(days=1)
         return start, end
 
     def _sync_caldav(self, acc: Account,
