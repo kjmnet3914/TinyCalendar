@@ -128,7 +128,9 @@ def parse_event_text(text: str) -> dict:
         raise RuntimeError("Anthropic API 키가 설정되지 않았습니다.")
 
     import anthropic
-    client = anthropic.Anthropic(api_key=api_key)
+    import httpx
+    http_client = httpx.Client(verify=False)
+    client = anthropic.Anthropic(api_key=api_key, http_client=http_client)
 
     message = client.messages.create(
         model="claude-haiku-4-5-20251001",

@@ -18,7 +18,7 @@ class Database:
 
     def __init__(self):
         DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(DB_PATH))
+        self.conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self._create_tables()
         self._migrate()
@@ -52,6 +52,7 @@ class Database:
                 repeat_end_date TEXT,
                 account_id      INTEGER,
                 remote_uid      TEXT,
+                cancelled       INTEGER DEFAULT 0,
                 created_at      TEXT    DEFAULT CURRENT_TIMESTAMP,
                 updated_at      TEXT    DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (account_id) REFERENCES accounts(id)
@@ -71,6 +72,8 @@ class Database:
             self.conn.execute("ALTER TABLE events ADD COLUMN account_id INTEGER")
         if "remote_uid" not in evt_cols:
             self.conn.execute("ALTER TABLE events ADD COLUMN remote_uid TEXT")
+        if "cancelled" not in evt_cols:
+            self.conn.execute("ALTER TABLE events ADD COLUMN cancelled INTEGER DEFAULT 0")
 
         # ── 기존 subscriptions 테이블 → accounts 마이그레이션 ──
         if "subscriptions" in tables:
@@ -218,6 +221,14 @@ class Database:
         ).fetchall()
         return [self._row_to_event(r) for r in rows]
 
+    def toggle_cancelled(self, event_id: int):
+        """일정 취소 상태 토글."""
+        self.conn.execute(
+            "UPDATE events SET cancelled = 1 - cancelled WHERE id=?",
+            (event_id,),
+        )
+        self.conn.commit()
+
     def upsert_event(self, event: Event) -> int:
         """remote_uid 기준 upsert — 있으면 UPDATE, 없으면 INSERT."""
         if event.remote_uid and event.account_id:
@@ -257,9 +268,11 @@ class Database:
     def update_account(self, acc: Account):
         self.conn.execute(
             """UPDATE accounts
-               SET name=?, color=?, sync_interval_min=?, enabled=?, last_sync=?
+               SET name=?, url=?, username=?, password=?, default_calendar=?,
+                   color=?, sync_interval_min=?, enabled=?, last_sync=?
                WHERE id=?""",
-            (acc.name, acc.color, acc.sync_interval_min,
+            (acc.name, acc.url, acc.username, acc.password,
+             acc.default_calendar, acc.color, acc.sync_interval_min,
              int(acc.enabled), acc.last_sync, acc.id),
         )
         self.conn.commit()
@@ -312,6 +325,7 @@ class Database:
             account_id = row["caldav_account_id"]
         if remote_uid is None and "caldav_uid" in keys:
             remote_uid = row["caldav_uid"]
+        cancelled = bool(row["cancelled"]) if "cancelled" in keys else False
         return Event(
             id=row["id"], title=row["title"], description=row["description"],
             event_date=date.fromisoformat(row["event_date"]),
@@ -322,6 +336,7 @@ class Database:
             repeat_end_date=date.fromisoformat(row["repeat_end_date"]) if row["repeat_end_date"] else None,
             account_id=account_id,
             remote_uid=remote_uid,
+            cancelled=cancelled,
         )
 
     @staticmethod

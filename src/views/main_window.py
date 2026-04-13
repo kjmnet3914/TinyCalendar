@@ -261,12 +261,16 @@ class MainWindow(QMainWindow):
 
         top = QHBoxLayout()
         dot = QLabel("●")
-        dot.setStyleSheet(f"color:{evt.color}; font-size:14px;")
+        dot.setStyleSheet(f"color:{evt.color}; font-size:14px;{' opacity:0.4;' if evt.cancelled else ''}")
         dot.setFixedWidth(20)
         top.addWidget(dot)
         title = QLabel(evt.title)
         title.setFont(QFont("Malgun Gothic", 12, QFont.Weight.Bold))
-        title.setStyleSheet(f"color:{COLORS['text_primary']};")
+        if evt.cancelled:
+            title.setStyleSheet(
+                f"color:{COLORS['text_muted']}; text-decoration:line-through;")
+        else:
+            title.setStyleSheet(f"color:{COLORS['text_primary']};")
         top.addWidget(title, stretch=1)
 
         # 외부 일정 아이콘
@@ -324,9 +328,13 @@ class MainWindow(QMainWindow):
         else:
             edit_act = QAction("수정", self)
             edit_act.triggered.connect(lambda: self._edit_event(evt))
+            cancel_act = QAction("취소 해제" if evt.cancelled else "취소 (취소선)", self)
+            cancel_act.triggered.connect(lambda: self._toggle_cancelled(evt))
             del_act = QAction("삭제", self)
             del_act.triggered.connect(lambda: self._delete_event(evt))
             menu.addAction(edit_act)
+            menu.addAction(cancel_act)
+            menu.addSeparator()
             menu.addAction(del_act)
         menu.exec(card.mapToGlobal(pos))
 
@@ -488,6 +496,12 @@ class MainWindow(QMainWindow):
             self._ctrl.update_event(updated)
             self._set_status(f"✅ '{updated.title}' 수정 완료")
             self._refresh_all()
+
+    def _toggle_cancelled(self, evt: Event):
+        self._ctrl.toggle_cancelled(evt.id)
+        label = "복원" if evt.cancelled else "취소"
+        self._set_status(f"'{evt.title}' {label}됨")
+        self._refresh_all()
 
     def _delete_event(self, evt: Event):
         r = QMessageBox.question(

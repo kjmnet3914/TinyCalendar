@@ -97,6 +97,7 @@ class AccountDialog(QDialog):
             | Qt.WindowType.WindowMinMaxButtonsHint
         )
         self.setStyleSheet(_STYLE)
+        self._editing_account = None  # 수정 중인 계정
         self._settings = QSettings("TinyCalendar", "AccountDialog")
         self._build_ui()
         self._restore_geometry()
@@ -171,9 +172,9 @@ class AccountDialog(QDialog):
         rl.setContentsMargins(16, 18, 20, 18)
         rl.setSpacing(10)
 
-        rt = QLabel("새 계정 추가")
-        rt.setFont(QFont(FONT, 14, QFont.Weight.Bold))
-        rl.addWidget(rt)
+        self._right_title = QLabel("새 계정 추가")
+        self._right_title.setFont(QFont(FONT, 14, QFont.Weight.Bold))
+        rl.addWidget(self._right_title)
 
         # 타입
         self._type_combo = QComboBox()
@@ -260,15 +261,21 @@ class AccountDialog(QDialog):
         test_btn.setStyleSheet(_btn_style(COLORS['text_secondary']))
         test_btn.clicked.connect(self._test_connection)
         btn_row.addWidget(test_btn)
-        add_btn = QPushButton("추가")
-        add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        add_btn.setStyleSheet(
+        self._submit_btn = QPushButton("추가")
+        self._submit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._submit_btn.setStyleSheet(
             f"QPushButton {{ color:white; background:{COLORS['accent']}; border:none; "
             f"border-radius:5px; padding:7px 24px; font-size:13px; font-weight:bold; "
             f"font-family:'{FONT}'; }}"
             f"QPushButton:hover {{ background:{COLORS['accent_hover']}; }}")
-        add_btn.clicked.connect(self._add_account)
-        btn_row.addWidget(add_btn)
+        self._submit_btn.clicked.connect(self._on_submit)
+        btn_row.addWidget(self._submit_btn)
+        self._cancel_edit_btn = QPushButton("취소")
+        self._cancel_edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._cancel_edit_btn.setStyleSheet(_btn_style(COLORS['text_secondary']))
+        self._cancel_edit_btn.clicked.connect(self._cancel_edit)
+        self._cancel_edit_btn.setVisible(False)
+        btn_row.addWidget(self._cancel_edit_btn)
         btn_row.addStretch()
         close_btn = QPushButton("닫기")
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -410,6 +417,15 @@ class AccountDialog(QDialog):
         vis_btn.clicked.connect(lambda _, a=acc: self._toggle_visibility(a))
         cl.addWidget(vis_btn)
 
+        edit_btn = QPushButton("  수정  ")
+        edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        edit_btn.setStyleSheet(
+            f"QPushButton {{ color:#f39c12; background:transparent; "
+            f"border:1px solid #f39c12; {_card_btn_base} }}"
+            f"QPushButton:hover {{ background:#f39c12; color:white; }}")
+        edit_btn.clicked.connect(lambda _, a=acc: self._start_edit(a))
+        cl.addWidget(edit_btn)
+
         sync_btn = QPushButton("  동기화  ")
         sync_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         sync_btn.setStyleSheet(
@@ -519,6 +535,70 @@ class AccountDialog(QDialog):
         ) == QMessageBox.StandardButton.Yes:
             self._ctrl.delete_account(acc.id)
             self._refresh_list()
+
+    # ── 수정 모드 ──────────────────────────────────
+    def _start_edit(self, acc: Account):
+        """계정 수정 모드 진입 — 오른쪽 폼에 기존 값 채움."""
+        self._editing_account = acc
+        self._right_title.setText("계정 수정")
+        self._submit_btn.setText("저장")
+        self._cancel_edit_btn.setVisible(True)
+        self._type_combo.setEnabled(False)
+
+        # 타입 콤보 선택
+        for i in range(self._type_combo.count()):
+            if self._type_combo.itemData(i) == acc.account_type:
+                self._type_combo.setCurrentIndex(i)
+                break
+
+        self._name_edit.setText(acc.name)
+        self._url_edit.setText(acc.url)
+        self._user_edit.setText(acc.username)
+        self._pass_edit.setText(acc.password)
+        self._interval_spin.setValue(acc.sync_interval_min)
+
+        # 색상 선택
+        for i, c in enumerate(EVENT_COLORS):
+            if c == acc.color:
+                self._selected_color_idx = i
+                break
+        self._apply_color_styles()
+
+    def _cancel_edit(self):
+        """수정 모드 취소 → 추가 모드로 복원."""
+        self._editing_account = None
+        self._right_title.setText("새 계정 추가")
+        self._submit_btn.setText("추가")
+        self._cancel_edit_btn.setVisible(False)
+        self._type_combo.setEnabled(True)
+        self._clear_form()
+
+    def _on_submit(self):
+        """추가 또는 저장 분기."""
+        if self._editing_account:
+            self._save_edit()
+        else:
+            self._add_account()
+
+    def _save_edit(self):
+        """수정 내용 저장."""
+        acc = self._editing_account
+        name = self._name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "알림", "이름을 입력하세요.")
+            return
+
+        acc.name = name
+        acc.url = self._url_edit.text().strip()
+        acc.username = self._user_edit.text().strip()
+        acc.password = self._pass_edit.text().strip()
+        acc.color = EVENT_COLORS[self._selected_color_idx]
+        acc.sync_interval_min = self._interval_spin.value()
+
+        self._ctrl.update_account(acc)
+        self._ctrl.update_account_event_colors(acc.id, acc.color)
+        self._cancel_edit()
+        self._refresh_list()
 
     # ── 색상 ────────────────────────────────────────
     def _pick_color(self, idx):

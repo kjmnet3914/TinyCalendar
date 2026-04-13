@@ -130,7 +130,12 @@ class DayCell(QFrame):
         for evt in self._events[:3]:
             lbl = QLabel(f"● {evt.title}")
             lbl.setFont(QFont("Malgun Gothic", 8))
-            lbl.setStyleSheet(f"color:{evt.color}; background:transparent;")
+            if evt.cancelled:
+                lbl.setStyleSheet(
+                    f"color:{COLORS['text_muted']}; background:transparent; "
+                    f"text-decoration:line-through;")
+            else:
+                lbl.setStyleSheet(f"color:{evt.color}; background:transparent;")
             lbl.setMaximumHeight(16)
             self._events_layout.addWidget(lbl)
             self._event_labels.append(lbl)

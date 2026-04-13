@@ -19,6 +19,7 @@ class Event:
     repeat_end_date: Optional[date] = None
     account_id: Optional[int] = None   # 외부 계정 ID (None=로컬)
     remote_uid: Optional[str] = None   # 서버 이벤트 UID
+    cancelled: bool = False            # 취소된 일정 (취소선 표시)
 
     @property
     def is_local(self) -> bool:

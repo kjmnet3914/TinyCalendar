@@ -81,6 +81,9 @@ class CalendarController:
         if event.is_external and event.remote_uid:
             self._push_update(event)
 
+    def toggle_cancelled(self, event_id: int):
+        self.db.toggle_cancelled(event_id)
+
     def delete_event(self, event_id: int):
         row = self.db.conn.execute(
             "SELECT * FROM events WHERE id=?", (event_id,)
